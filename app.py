@@ -270,22 +270,38 @@ def call_gas_api(payload: dict) -> tuple[bool, dict | str]:
 conn = st.connection("gsheets", type=GSheetsConnection)
 
 
+def _clean_loaded_df(df: pd.DataFrame | None) -> pd.DataFrame:
+    if df is None:
+        return pd.DataFrame()
+    cleaned = df.dropna(how="all").copy()
+    cleaned.columns = [str(c).strip() for c in cleaned.columns]
+    return cleaned
+
+
+def find_column(columns, include_keywords: tuple[str, ...], exclude_keywords: tuple[str, ...] = ()) -> str | None:
+    """安全比對欄位名稱（強制轉字串，並可排除容易混淆的欄位如「電話通話次數」）。"""
+    for c in columns:
+        name = str(c).strip()
+        if any(ex in name for ex in exclude_keywords):
+            continue
+        if any(kw in name for kw in include_keywords):
+            return c
+    return None
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def load_news() -> pd.DataFrame:
-    df = conn.read(worksheet="News", ttl=0)
-    return df.dropna(how="all").copy() if df is not None else pd.DataFrame()
+    return _clean_loaded_df(conn.read(worksheet="News", ttl=0))
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_activities() -> pd.DataFrame:
-    df = conn.read(worksheet="Activities", ttl=0)
-    return df.dropna(how="all").copy() if df is not None else pd.DataFrame()
+    return _clean_loaded_df(conn.read(worksheet="Activities", ttl=0))
 
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_worksheet_for_lookup(worksheet: str) -> pd.DataFrame:
-    df = conn.read(worksheet=worksheet, ttl=0)
-    return df.dropna(how="all").copy() if df is not None else pd.DataFrame()
+    return _clean_loaded_df(conn.read(worksheet=worksheet, ttl=0))
 
 
 # =========================================================
@@ -437,19 +453,21 @@ with tab_activities:
             reg_ver = init_form_state("reg")
             with st.form(f"reg_form_{reg_ver}", clear_on_submit=False):
                 st.write("##### 填寫活動報名")
-                chosen_act = st.selectbox("1. 選擇報名活動 *", list(act_options.keys()))
-                reg_district = st.selectbox("2. 所屬區域 *", DISTRICT_OPTIONS)
+                chosen_act = st.selectbox("1. 選擇報名活動 *", list(act_options.keys()), key=f"reg_act_{reg_ver}")
+                reg_district = st.selectbox("2. 所屬區域 *", DISTRICT_OPTIONS, key=f"reg_dist_{reg_ver}")
                 reg_stu_id = st.text_input(
                     "3. 計劃編號（只需輸入最後 3 位數字）*",
                     placeholder="例：006、089、105",
                     max_chars=3,
+                    key=f"reg_id_{reg_ver}",
                 ).strip()
                 reg_phone4 = st.text_input(
                     "4. 登記電話最後 4 個字（身分核對）*",
                     placeholder="例：1234",
                     max_chars=4,
+                    key=f"reg_ph_{reg_ver}",
                 ).strip()
-                reg_headcount = st.selectbox("5. 參加人數 *", HEADCOUNT_OPTIONS)
+                reg_headcount = st.selectbox("5. 參加人數 *", HEADCOUNT_OPTIONS, key=f"reg_hc_{reg_ver}")
 
                 submitted = st.form_submit_button("確認提交報名 🚀", use_container_width=True)
 
@@ -520,47 +538,53 @@ with tab_savings:
     today_hkt = now_hkt().date()
 
     with st.form(f"savings_form_{sav_ver}", clear_on_submit=False):
-        sav_district = st.selectbox("1. 所屬區份 *", DISTRICT_OPTIONS)
+        sav_district = st.selectbox("1. 所屬區份 *", DISTRICT_OPTIONS, key=f"sav_dist_{sav_ver}")
         s_col1, s_col2 = st.columns(2)
         with s_col1:
             sav_student_id = st.text_input(
                 "2. 學生編號（最後 3 位數字）*",
                 placeholder="例：089",
                 max_chars=3,
+                key=f"sav_id_{sav_ver}",
             ).strip()
         with s_col2:
             sav_phone4 = st.text_input(
                 "3. 登記電話最後 4 個字（供查詢核對）*",
                 placeholder="例：1234",
                 max_chars=4,
+                key=f"sav_ph_{sav_ver}",
             ).strip()
 
-        sav_month = st.selectbox("4. 存款月份 *", sav_month_options)
+        sav_month = st.selectbox("4. 存款月份 *", sav_month_options, key=f"sav_month_{sav_ver}")
         sav_amount = st.number_input(
             "5. 存款金額 (HK$) *",
             min_value=100.0,
             max_value=1000.0,
             value=200.0,
             step=50.0,
+            key=f"sav_amt_{sav_ver}",
         )
         sav_depositor = st.text_input(
             "6. 入數人姓名 *",
             placeholder="例：陳大文",
+            key=f"sav_dep_{sav_ver}",
         ).strip()
 
         col1, col2 = st.columns(2)
         with col1:
-            sav_date = st.date_input("7. 存款日期 *", value=today_hkt, max_value=today_hkt)
+            sav_date = st.date_input("7. 存款日期 *", value=today_hkt, max_value=today_hkt, key=f"sav_date_{sav_ver}")
         with col2:
             sav_time = st.time_input(
                 "8. 存款時間 *",
                 value=st.session_state["sav_default_time"],
                 step=60,
+                key=f"sav_time_{sav_ver}",
             )
 
         sav_file = st.file_uploader(
             f"9. 上傳入數紙／網銀截圖相片（上限 {MAX_UPLOAD_MB}MB）*",
             type=["jpg", "jpeg", "png", "pdf"],
+            key=f"sav_file_{sav_ver}",
         )
 
         sav_submitted = st.form_submit_button("確認上傳存款憑證 📤", use_container_width=True)
@@ -647,9 +671,9 @@ with tab_mentors:
         st.write("##### 1. 基本資料")
         m_col1, m_col2 = st.columns(2)
         with m_col1:
-            mentor_district = st.selectbox("所屬區域 *", DISTRICT_OPTIONS)
+            mentor_district = st.selectbox("所屬區域 *", DISTRICT_OPTIONS, key=f"m_dist_{mentor_ver}")
         with m_col2:
-            mentor_month = st.selectbox("記錄月份 *", mentor_month_options)
+            mentor_month = st.selectbox("記錄月份 *", mentor_month_options, key=f"m_month_{mentor_ver}")
 
         m_col3, m_col4 = st.columns(2)
         with m_col3:
@@ -657,36 +681,40 @@ with tab_mentors:
                 "配對學生編號（只需輸入最後 3 位數字）*",
                 placeholder="例：105",
                 max_chars=3,
+                key=f"m_id_{mentor_ver}",
             ).strip()
         with m_col4:
             mentor_phone4 = st.text_input(
                 "友師登記電話最後 4 個字 *",
                 placeholder="例：1234",
                 max_chars=4,
+                key=f"m_ph_{mentor_ver}",
             ).strip()
 
         st.write("---")
         st.write("##### 2. 接觸情況及次數")
 
-        no_contact = st.checkbox("⚠️ 本月份未有接觸學童", value=False)
+        no_contact = st.checkbox("⚠️ 本月份未有接觸學童", value=False, key=f"m_nocontact_{mentor_ver}")
         st.caption("請填寫該月份各方式的接觸次數（若本月有接觸，請填寫對應次數；若未有接觸，請保留 0）：")
 
         c1, c2 = st.columns(2)
         with c1:
-            sms_count = st.number_input("📱 社交短訊（WhatsApp / Signal 等）次數", min_value=0, max_value=100, value=0, step=1)
-            f2f_count = st.number_input("👥 面對面接觸次數", min_value=0, max_value=100, value=0, step=1)
+            sms_count = st.number_input("📱 社交短訊（WhatsApp / Signal 等）次數", min_value=0, max_value=100, value=0, step=1, key=f"m_sms_{mentor_ver}")
+            f2f_count = st.number_input("👥 面對面接觸次數", min_value=0, max_value=100, value=0, step=1, key=f"m_f2f_{mentor_ver}")
         with c2:
-            call_count = st.number_input("📞 電話通話次數", min_value=0, max_value=100, value=0, step=1)
-            other_count = st.number_input("✨ 其他方式次數", min_value=0, max_value=100, value=0, step=1)
+            call_count = st.number_input("📞 電話通話次數", min_value=0, max_value=100, value=0, step=1, key=f"m_call_{mentor_ver}")
+            other_count = st.number_input("✨ 其他方式次數", min_value=0, max_value=100, value=0, step=1, key=f"m_other_{mentor_ver}")
 
         other_details = st.text_input(
             "其他接觸方式說明（如填寫了「其他方式次數」，請簡述）",
             placeholder="例：視像通話 (Zoom)、寄送書信等",
+            key=f"m_other_det_{mentor_ver}",
         ).strip()
         mentor_remarks = st.text_area(
             "備註 ／ 簡述學童近況（選填）",
             placeholder="例：學童剛應付完考試，情緒良好...",
             height=80,
+            key=f"m_rem_{mentor_ver}",
         ).strip()
 
         mentor_submitted = st.form_submit_button("確認提交友師記錄 🚀", use_container_width=True)
@@ -794,35 +822,36 @@ with tab_lookup:
                 try:
                     reg_df = load_worksheet_for_lookup("Registrations")
                     if not reg_df.empty:
-                        dist_col = next((c for c in reg_df.columns if ("區" in c or "District" in c)), None)
-                        id_col = next((c for c in reg_df.columns if ("編號" in c or "Participant_ID" in c)), None)
-                        phone_col = next((c for c in reg_df.columns if ("電話" in c or "Phone" in c)), None)
+                        dist_col = find_column(reg_df.columns, ("區", "District"))
+                        id_col = find_column(reg_df.columns, ("編號", "Participant_ID", "Student_ID"))
+                        phone_col = find_column(reg_df.columns, ("Phone", "最後4", "最後 4", "電話"), exclude_keywords=("次數", "Call"))
 
-                        mask = pd.Series(True, index=reg_df.index)
-                        if dist_col:
-                            mask &= reg_df[dist_col].apply(normalize_district) == norm_dist
-                        if id_col:
-                            mask &= reg_df[id_col].apply(normalize_id_last3) == norm_id
-                        if phone_col:
-                            mask &= reg_df[phone_col].apply(normalize_phone4) == norm_phone
-
-                        matched_reg = reg_df[mask]
-                        if matched_reg.empty:
-                            st.info("暫未找到符合的活動報名紀錄（請確認分區、編號及電話尾 4 位是否與報名時一致）。")
+                        if not (dist_col and id_col and phone_col):
+                            st.warning("活動報名工作表第 1 行欄位標題異常，請聯絡同工檢查 Google Sheet 表頭。")
                         else:
-                            show_cols = [
-                                c for c in ["Timestamp", "活動名稱(Activity_Title)", "活動類別(Activity_ID)", "參加人數(Headcount)"]
-                                if c in matched_reg.columns
-                            ]
-                            disp_reg = matched_reg[show_cols].rename(
-                                columns={
-                                    "Timestamp": "提交時間",
-                                    "活動名稱(Activity_Title)": "活動名稱",
-                                    "活動類別(Activity_ID)": "活動類別",
-                                    "參加人數(Headcount)": "參加人數",
-                                }
+                            mask = (
+                                (reg_df[dist_col].apply(normalize_district) == norm_dist)
+                                & (reg_df[id_col].apply(normalize_id_last3) == norm_id)
+                                & (reg_df[phone_col].apply(normalize_phone4) == norm_phone)
                             )
-                            st.dataframe(disp_reg, use_container_width=True, hide_index=True)
+
+                            matched_reg = reg_df[mask]
+                            if matched_reg.empty:
+                                st.info("暫未找到符合的活動報名紀錄（請確認分區、編號及電話尾 4 位是否與報名時一致）。")
+                            else:
+                                show_cols = [
+                                    c for c in ["Timestamp", "活動名稱(Activity_Title)", "活動類別(Activity_ID)", "參加人數(Headcount)"]
+                                    if c in matched_reg.columns
+                                ]
+                                disp_reg = matched_reg[show_cols].rename(
+                                    columns={
+                                        "Timestamp": "提交時間",
+                                        "活動名稱(Activity_Title)": "活動名稱",
+                                        "活動類別(Activity_ID)": "活動類別",
+                                        "參加人數(Headcount)": "參加人數",
+                                    }
+                                )
+                                st.dataframe(disp_reg, use_container_width=True, hide_index=True)
                     else:
                         st.info("目前未有任何活動報名紀錄。")
                 except Exception as e:
@@ -833,44 +862,46 @@ with tab_lookup:
                 try:
                     sav_df = load_worksheet_for_lookup("Savings")
                     if not sav_df.empty:
-                        dist_col = next((c for c in sav_df.columns if ("區" in c or "District" in c)), None)
-                        id_col = next((c for c in sav_df.columns if ("編號" in c or "Student_ID" in c)), None)
-                        phone_col = next((c for c in sav_df.columns if ("電話" in c or "Phone" in c)), None)
+                        dist_col = find_column(sav_df.columns, ("區", "District"))
+                        id_col = find_column(sav_df.columns, ("編號", "Student_ID", "Participant_ID"))
+                        phone_col = find_column(sav_df.columns, ("Phone", "最後4", "最後 4", "電話"), exclude_keywords=("次數", "Call"))
 
-                        mask = pd.Series(True, index=sav_df.index)
-                        if dist_col:
-                            mask &= sav_df[dist_col].apply(normalize_district) == norm_dist
-                        if id_col:
-                            mask &= sav_df[id_col].apply(normalize_id_last3) == norm_id
-                        if phone_col:
-                            row_phones = sav_df[phone_col].apply(normalize_phone4)
-                            if STRICT_SAVINGS_PHONE_CHECK:
-                                mask &= row_phones == norm_phone
-                            else:
-                                # 新紀錄嚴格核對電話尾 4 位；舊紀錄未記錄電話時兼容顯示（不顯示姓名或相片）
-                                mask &= (row_phones == norm_phone) | (row_phones == "")
-
-                        matched_sav = sav_df[mask].copy()
-                        if matched_sav.empty:
-                            st.info("暫未找到符合的每月存款上載紀錄（請確認分區、編號及電話尾 4 位）。")
+                        if not (dist_col and id_col):
+                            st.warning("存款工作表第 1 行欄位標題異常，請聯絡同工檢查 Google Sheet 表頭。")
                         else:
-                            if "上傳連結(Receipt_URL)" in matched_sav.columns:
-                                matched_sav["入數紙憑證"] = matched_sav["上傳連結(Receipt_URL)"].apply(
-                                    lambda u: "已上載 ✓" if str(u).startswith("http") else "待確認"
-                                )
-                            show_cols = [
-                                c for c in ["存款月份(Year_Month)", "存款金額(Amount)", "存款日期(Deposit_Date)", "入數紙憑證", "審核狀態(Status)"]
-                                if c in matched_sav.columns
-                            ]
-                            disp_sav = matched_sav[show_cols].rename(
-                                columns={
-                                    "存款月份(Year_Month)": "存款月份",
-                                    "存款金額(Amount)": "金額 (HK$)",
-                                    "存款日期(Deposit_Date)": "存款日期",
-                                    "審核狀態(Status)": "核對狀態",
-                                }
+                            mask = (
+                                (sav_df[dist_col].apply(normalize_district) == norm_dist)
+                                & (sav_df[id_col].apply(normalize_id_last3) == norm_id)
                             )
-                            st.dataframe(disp_sav, use_container_width=True, hide_index=True)
+                            if phone_col:
+                                row_phones = sav_df[phone_col].apply(normalize_phone4)
+                                if STRICT_SAVINGS_PHONE_CHECK:
+                                    mask &= row_phones == norm_phone
+                                else:
+                                    # 新紀錄嚴格核對電話尾 4 位；舊紀錄未記錄電話時兼容顯示（不顯示姓名或相片）
+                                    mask &= (row_phones == norm_phone) | (row_phones == "")
+
+                            matched_sav = sav_df[mask].copy()
+                            if matched_sav.empty:
+                                st.info("暫未找到符合的每月存款上載紀錄（請確認分區、編號及電話尾 4 位）。")
+                            else:
+                                if "上傳連結(Receipt_URL)" in matched_sav.columns:
+                                    matched_sav["入數紙憑證"] = matched_sav["上傳連結(Receipt_URL)"].apply(
+                                        lambda u: "已上載 ✓" if str(u).startswith("http") else "待確認"
+                                    )
+                                show_cols = [
+                                    c for c in ["存款月份(Year_Month)", "存款金額(Amount)", "存款日期(Deposit_Date)", "入數紙憑證", "審核狀態(Status)"]
+                                    if c in matched_sav.columns
+                                ]
+                                disp_sav = matched_sav[show_cols].rename(
+                                    columns={
+                                        "存款月份(Year_Month)": "存款月份",
+                                        "存款金額(Amount)": "金額 (HK$)",
+                                        "存款日期(Deposit_Date)": "存款日期",
+                                        "審核狀態(Status)": "核對狀態",
+                                    }
+                                )
+                                st.dataframe(disp_sav, use_container_width=True, hide_index=True)
                     else:
                         st.info("目前未有任何存款上載紀錄。")
                 except Exception as e:
@@ -883,37 +914,42 @@ with tab_lookup:
                 try:
                     mentor_df = load_worksheet_for_lookup("MentorLogs")
                     if not mentor_df.empty:
-                        dist_col = next((c for c in mentor_df.columns if ("區" in c or "District" in c)), None)
-                        id_col = next((c for c in mentor_df.columns if ("編號" in c or "Student_ID" in c)), None)
-                        phone_col = next((c for c in mentor_df.columns if ("電話" in c or "Phone" in c)), None)
+                        dist_col = find_column(mentor_df.columns, ("區", "District"))
+                        id_col = find_column(mentor_df.columns, ("編號", "Student_ID", "Participant_ID"))
+                        phone_col = find_column(mentor_df.columns, ("Phone", "最後4", "最後 4", "友師電話"), exclude_keywords=("次數", "Call"))
 
-                        mask = pd.Series(True, index=mentor_df.index)
-                        if dist_col:
-                            mask &= mentor_df[dist_col].apply(normalize_district) == norm_dist
-                        if id_col:
-                            mask &= mentor_df[id_col].apply(normalize_id_last3) == norm_id
-                        if phone_col:
-                            mask &= mentor_df[phone_col].apply(normalize_phone4) == norm_phone
-
-                        matched_m = mentor_df[mask]
-                        if matched_m.empty:
-                            st.info("暫未找到符合的友師接觸紀錄（請確認分區、配對學生編號及電話尾 4 位）。")
+                        if not (dist_col and id_col and phone_col):
+                            st.warning("友師紀錄工作表（MentorLogs）第 1 行欄位標題異常，請聯絡同工檢查 Google Sheet 表頭。")
                         else:
-                            show_cols = [
-                                c
-                                for c in [
+                            mask = (
+                                (mentor_df[dist_col].apply(normalize_district) == norm_dist)
+                                & (mentor_df[id_col].apply(normalize_id_last3) == norm_id)
+                                & (mentor_df[phone_col].apply(normalize_phone4) == norm_phone)
+                            )
+
+                            matched_m = mentor_df[mask].copy()
+                            if matched_m.empty:
+                                st.info("暫未找到符合的友師接觸紀錄（請確認分區、配對學生編號及電話尾 4 位）。")
+                            else:
+                                remarks_col = find_column(matched_m.columns, ("備註", "Remarks"))
+                                other_det_col = find_column(matched_m.columns, ("其他方式說明", "Other_Details"))
+
+                                desired_cols = [
                                     "記錄月份(Year_Month)",
                                     "社交短訊次數(SMS_Count)",
                                     "電話通話次數(Call_Count)",
                                     "面對面次數(F2F_Count)",
                                     "其他次數(Other_Count)",
                                     "未有接觸(No_Contact)",
-                                    "Timestamp",
                                 ]
-                                if c in matched_m.columns
-                            ]
-                            disp_m = matched_m[show_cols].rename(
-                                columns={
+                                if other_det_col and other_det_col not in desired_cols:
+                                    desired_cols.append(other_det_col)
+                                if remarks_col and remarks_col not in desired_cols:
+                                    desired_cols.append(remarks_col)
+                                desired_cols.append("Timestamp")
+
+                                show_cols = [c for c in desired_cols if c in matched_m.columns]
+                                rename_map = {
                                     "記錄月份(Year_Month)": "記錄月份",
                                     "社交短訊次數(SMS_Count)": "短訊",
                                     "電話通話次數(Call_Count)": "電話",
@@ -922,8 +958,38 @@ with tab_lookup:
                                     "未有接觸(No_Contact)": "未有接觸",
                                     "Timestamp": "提交時間",
                                 }
-                            )
-                            st.dataframe(disp_m, use_container_width=True, hide_index=True)
+                                if other_det_col:
+                                    rename_map[other_det_col] = "其他方式說明"
+                                if remarks_col:
+                                    rename_map[remarks_col] = "備註"
+
+                                disp_m = matched_m[show_cols].fillna("").rename(columns=rename_map)
+                                st.dataframe(disp_m, use_container_width=True, hide_index=True)
+
+                                # 方便手機版完整閱讀多行備註內容
+                                if remarks_col or other_det_col:
+                                    note_items = []
+                                    for _, r in matched_m.iterrows():
+                                        ym_txt = safe_text(r.get("記錄月份(Year_Month)"), default="未註明月份")
+                                        det_txt = safe_text(r.get(other_det_col)) if other_det_col else ""
+                                        rem_txt = safe_text(r.get(remarks_col)) if remarks_col else ""
+                                        if det_txt or rem_txt:
+                                            note_items.append((ym_txt, det_txt, rem_txt))
+
+                                    if note_items:
+                                        st.write("###### 📝 已填寫備註詳情")
+                                        for ym_txt, det_txt, rem_txt in note_items:
+                                            det_html = f"<div><b>其他方式：</b>{det_txt}</div>" if det_txt else ""
+                                            rem_html = f'<div style="white-space: pre-wrap;"><b>備註：</b>{rem_txt}</div>' if rem_txt else ""
+                                            st.markdown(
+                                                f"""
+                                            <div class="news-card" style="padding: 10px 12px; margin-bottom: 8px; font-size: 13px;">
+                                                <div style="font-weight: 700; color: #21867a; margin-bottom: 4px;">📅 {ym_txt}</div>
+                                                {det_html}{rem_html}
+                                            </div>
+                                            """,
+                                                unsafe_allow_html=True,
+                                            )
                     else:
                         st.info("目前未有任何友師接觸紀錄。")
                 except Exception as e:
