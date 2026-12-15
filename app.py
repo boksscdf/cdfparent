@@ -36,7 +36,7 @@ DISTRICT_MAP = {
 DISTRICT_OPTIONS = list(DISTRICT_MAP.keys())
 
 OPEN_ACTIVITY_STATUSES = {"接受報名", "開放報名", "開放中"}
-HEADCOUNT_OPTIONS = ["1人 (學童)", "2人 (學童及家長)"]
+HEADCOUNT_OPTIONS = ["1人 (學童)", "1人 (家長)", "2人 (學童及家長)", "2人 (學童及友師)", "3人 (學童、家長及友師)", "1人 (友師)"]
 
 MAX_UPLOAD_MB = 10
 IMAGE_MAX_DIM = 1600
